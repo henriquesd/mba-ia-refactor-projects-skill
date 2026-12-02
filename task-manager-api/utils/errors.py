@@ -1,3 +1,6 @@
+"""Domain errors. The error middleware maps each one to its HTTP status."""
+
+
 class AppError(Exception):
     status_code = 500
 

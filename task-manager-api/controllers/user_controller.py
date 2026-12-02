@@ -1,11 +1,12 @@
 import logging
 
-from flask import current_app, jsonify
+from flask import jsonify
 
 from controllers import json_body
-from middlewares.auth import require_admin
+from middlewares.auth import require_admin, require_self_or_admin
 from models.task import Task
-from models.user import DEFAULT_ROLE, User
+from models.user import ADMIN_ONLY_FIELDS, DEFAULT_ROLE, User
+from services.auth_service import issue_token
 from utils.dates import utcnow
 from utils.errors import ForbiddenError, UnauthorizedError, ValidationError
 
@@ -13,47 +14,75 @@ logger = logging.getLogger(__name__)
 
 
 def list_users():
-    task_counts = Task.count_by_user()
-    result = [
-        {**user.to_dict(), 'task_count': task_counts.get(user.id, (0, 0))[0]}
-        for user in User.list_all()
-    ]
+    totals = Task.totals_by_user()
+    result = [user.to_dict() | {'task_count': totals.get(user.id, (0, 0))[0]} for user in User.all()]
     return jsonify(result), 200
 
 
 def get_user(user_id):
     user = User.find_or_fail(user_id)
-    return jsonify({**user.to_dict(), 'tasks': [task.to_dict() for task in Task.for_user(user.id)]}), 200
+    data = user.to_dict() | {'tasks': [task.to_dict() for task in Task.for_user(user_id)]}
+    return jsonify(data), 200
 
 
 def create_user():
-    fields = User.clean_create(json_body())
-    if fields['role'] != DEFAULT_ROLE:
-        require_admin()
-    user = User.create(fields)
-    logger.info('Usuário criado: %s - %s', user.id, user.name)
+    data = json_body()
+    name, email, password = data.get('name'), data.get('email'), data.get('password')
+    role = data.get('role', DEFAULT_ROLE)
+
+    if not name:
+        raise ValidationError('Nome é obrigatório')
+    if not email:
+        raise ValidationError('Email é obrigatório')
+    if not password:
+        raise ValidationError('Senha é obrigatória')
+    User.validate_name(name)
+    User.validate_email(email)
+    User.validate_password(password, 'Senha deve ter no mínimo 4 caracteres')
+    User.ensure_email_available(email)
+    User.validate_role(role)
+    if role != DEFAULT_ROLE:
+        require_admin()  # public sign-up may only create plain users
+
+    user = User.create(name, email, password, role)
+    logger.info('User created: %s', user.id)
     return jsonify(user.to_dict()), 201
 
 
 def update_user(user_id):
+    actor = require_self_or_admin(user_id)
     user = User.find_or_fail(user_id)
-    fields = User.clean_update(json_body(), user)
-    if 'role' in fields:
-        require_admin()
-    user.update(fields)
+    data = json_body()
+    if not actor.is_admin() and any(field in data for field in ADMIN_ONLY_FIELDS):
+        raise ForbiddenError('Acesso restrito a administradores')
+    user.update(User.clean_update(data, user_id))
     return jsonify(user.to_dict()), 200
 
 
 def delete_user(user_id):
+    require_self_or_admin(user_id)
     User.find_or_fail(user_id).delete_with_tasks()
-    logger.info('Usuário deletado: %s', user_id)
+    logger.info('User deleted: %s', user_id)
     return jsonify({'message': 'Usuário deletado com sucesso'}), 200
 
 
 def get_user_tasks(user_id):
-    user = User.find_or_fail(user_id)
+    User.find_or_fail(user_id)
     now = utcnow()
-    return jsonify([task.to_summary_dict(now) for task in Task.for_user(user.id)]), 200
+    result = [
+        {
+            'id': task.id,
+            'title': task.title,
+            'description': task.description,
+            'status': task.status,
+            'priority': task.priority,
+            'created_at': str(task.created_at),
+            'due_date': str(task.due_date) if task.due_date else None,
+            'overdue': task.is_overdue(now),
+        }
+        for task in Task.for_user(user_id)
+    ]
+    return jsonify(result), 200
 
 
 def login():
@@ -63,7 +92,7 @@ def login():
         raise ValidationError('Email e senha são obrigatórios')
 
     user = User.find_by_email(email)
-    if not user or not isinstance(password, str) or not user.check_password(password):
+    if not user or not user.check_password(password):
         raise UnauthorizedError('Credenciais inválidas')
     if not user.active:
         raise ForbiddenError('Usuário inativo')
@@ -71,5 +100,5 @@ def login():
     return jsonify({
         'message': 'Login realizado com sucesso',
         'user': user.to_dict(),
-        'token': current_app.extensions['token_service'].issue(user.id),
+        'token': issue_token(user),
     }), 200

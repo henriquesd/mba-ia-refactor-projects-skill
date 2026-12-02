@@ -142,6 +142,57 @@ def executar_query():
 If the feature has no legitimate use, delete the endpoint and list it as an intentional
 contract change.
 
+### PB-05b — Protect the whole account route, not one field
+
+A privilege-escalation finding is **not** fixed by guarding the `role` field alone. If the
+route still lets an anonymous caller change the email or password of any account, the
+attacker takes over an existing admin (`PUT /users/1 {"email": ..., "password": ...}`),
+logs in as that admin and then sets whatever role they want.
+
+**Before** — field-level guard only (still exploitable)
+```python
+def update_user(user_id):
+    user = User.find_or_fail(user_id)
+    fields = User.clean_update(request.get_json(), user)
+    if 'role' in fields:            # only role is protected
+        require_admin()
+    user.update(fields)             # email/password of ANY user, no token needed
+```
+**After** — authenticate → authorize the target → field rules
+```python
+# middlewares/auth.py
+def require_auth():
+    user = current_user()           # from the signed bearer token
+    if user is None:
+        raise UnauthorizedError("Token inválido ou ausente")
+    return user
+
+def require_self_or_admin(target_id):
+    user = require_auth()
+    if user.id != target_id and not user.is_admin():
+        raise ForbiddenError("Acesso negado")
+    return user
+
+# controllers/user_controller.py
+ADMIN_ONLY_FIELDS = ("role", "active")
+
+def update_user(user_id):
+    actor = require_self_or_admin(user_id)          # whole route: 401 / 403 first
+    user = User.find_or_fail(user_id)
+    fields = User.clean_update(request.get_json(), user)
+    if not actor.is_admin() and any(f in fields for f in ADMIN_ONLY_FIELDS):
+        raise ForbiddenError("Acesso restrito a administradores")
+    user.update(fields)
+```
+Rules:
+- Apply the guard to **every** route that changes or deletes an account (update, delete,
+  change password/email, activate/deactivate), not only to the one named in the finding.
+- Check auth **before** reading/validating the body, so an anonymous caller always gets 401
+  and learns nothing about the data.
+- Public sign-up may stay open, but it must force the default role; any other role needs an
+  admin token.
+- Express equivalent: `router.put('/api/users/:id', requireAuth, requireSelfOrAdmin, ...)`.
+
 ---
 
 ## PB-06 — Proper password hashing and real tokens (AP-06, AP-12)

@@ -1,20 +1,22 @@
+"""Signed, expiring auth tokens (itsdangerous ships with Flask)."""
+from flask import current_app
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
+TOKEN_SALT = 'auth-token'
 
-class TokenService:
-    """Issues and verifies signed, expiring login tokens."""
 
-    def __init__(self, secret_key, max_age):
-        self._serializer = URLSafeTimedSerializer(secret_key, salt='auth-token')
-        self._max_age = max_age
+def _serializer():
+    return URLSafeTimedSerializer(current_app.config['SECRET_KEY'], salt=TOKEN_SALT)
 
-    def issue(self, user_id):
-        return self._serializer.dumps({'uid': user_id})
 
-    def verify(self, token):
-        """Return the user id inside a valid token, or None (bad signature or expired)."""
-        try:
-            data = self._serializer.loads(token, max_age=self._max_age)
-        except BadSignature:
-            return None
-        return data.get('uid') if isinstance(data, dict) else None
+def issue_token(user):
+    return _serializer().dumps({'uid': user.id})
+
+
+def read_user_id(token):
+    """Return the user id inside a valid token, or None if it is forged or expired."""
+    try:
+        payload = _serializer().loads(token, max_age=current_app.config['TOKEN_MAX_AGE_SECONDS'])
+    except BadSignature:
+        return None
+    return payload.get('uid') if isinstance(payload, dict) else None

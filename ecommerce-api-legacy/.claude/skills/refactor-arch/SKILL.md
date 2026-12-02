@@ -125,6 +125,13 @@ findings, respect that in Phase 3.
      hardcoded defaults (generate a random dev value at boot or require the variable).
    - Do not add new third-party dependencies unless unavoidable; prefer the standard
      library and what the framework already ships with.
+   - **Authorization is per route, never per field.** For every route that creates
+     privileges or changes/deletes an account (`PUT`/`PATCH`/`DELETE /users/<id>`, password,
+     email, role, active), protect the *whole* route: authenticate first (401), then check
+     the caller is the owner or an admin (403), then apply field rules (only admins change
+     `role`/`active`). Guarding only the `role` field does **not** fix privilege escalation
+     — an anonymous caller could still change an admin's email/password and log in as them
+     (PB-05b). Apply this to every such route, even ones the finding didn't name.
    - Remove dead code, unused imports and the old files that were fully replaced.
    - Seed data must keep working (existing seed scripts or bootstrap seeding).
 5. **Validate** — mandatory, never claim success without running it:
@@ -132,6 +139,13 @@ findings, respect that in Phase 3.
    - Call every endpoint from the baseline again and compare status codes and response
      shape. Any difference must be one of the listed intentional deviations; otherwise fix
      and re-run.
+   - **Attack the security fixes** — a fix is only proven by a failing attack. For each
+     account/privilege route call it (a) with no token → expect 401, (b) with a normal
+     user's token on *another* user's id → expect 403, (c) as a normal user trying to set
+     `role`/`active` on itself → expect 403, (d) as the owner/admin → expect success. Do this
+     for every field the route accepts (email, password, role, …), not only the one in the
+     finding. Concretely: try to take over a seeded admin without a token
+     (`PUT /users/<admin_id>` with a new email + password) — it must fail.
    - Re-scan the code against the catalog's detection signals to confirm the findings are
      gone (list any that were intentionally left, with the reason).
    - Stop the server (whole process tree).

@@ -89,7 +89,14 @@ Severity scale (MVC / SOLID based):
 - Routes like `/admin/*`, `/reset`, `/query`, `/debug`, `DELETE` on whole tables, with no
   authentication/authorization check.
 - Endpoint that executes arbitrary SQL or shell commands from the request.
-**Fix**: guard with an admin credential from config, restrict scope, or remove (PB-05).
+- Account routes (`PUT`/`PATCH`/`DELETE /users/<id>`, change email/password/role/active)
+  callable without a token, or by a user other than the account owner.
+- **Field-level guard only**: the handler checks auth *only when* a sensitive field
+  (`role`, `is_admin`) is in the body, e.g. `if 'role' in data: require_admin()`. The rest
+  of the route is still open, so an attacker changes the admin's email/password, logs in as
+  the admin and then sets any role. Treat this as unprotected, not as fixed.
+**Fix**: guard the **whole route** — authenticate first, then authorize (owner or admin),
+then add field rules (only admins change `role`/`active`); restrict scope, or remove (PB-05).
 
 ### AP-06 — Insecure password storage
 **Signals**

@@ -1,5 +1,5 @@
 from application import create_app
-from config.settings import Settings
+from config import Settings
 
 app = create_app()
 
