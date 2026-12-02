@@ -12,16 +12,27 @@ python app.py
 
 A aplicação sobe em `http://localhost:5000`. O `seed.py` popula o banco SQLite (`tasks.db`) com usuários, categorias e tasks de exemplo — **rode-o antes do primeiro boot**, caso contrário os endpoints vão retornar listas vazias.
 
-## Configuração
+## Estrutura (MVC)
 
-As configurações vêm de variáveis de ambiente (ou de um arquivo `.env`; veja `.env.example`).
+```
+app.py               launcher (python app.py)
+application.py       composition root — create_app()
+config/settings.py   variáveis de ambiente (veja .env.example)
+models/              dados + regras de negócio (Task, User, Category)
+controllers/         fluxo de cada request
+routes/              blueprints finos (URL → controller)
+middlewares/         auth (token Bearer) + tratamento central de erros
+services/            auth_service (tokens assinados)
+utils/               datas e erros de domínio
+```
 
-- `SECRET_KEY`: sem ela, uma chave aleatória é gerada a cada boot, e os tokens de login deixam de valer quando o servidor reinicia.
-- `HOST` / `PORT` / `FLASK_DEBUG`: o padrão é `127.0.0.1:5000` com debug desligado. Use `HOST=0.0.0.0` para expor na rede.
-- `SMTP_*`: os emails de notificação ficam desligados enquanto `SMTP_HOST` estiver vazio.
+## Autenticação
 
-As senhas agora são guardadas com hash `scrypt` (werkzeug). Um banco criado antes desta mudança tem hashes MD5: **rode `python seed.py` de novo**.
+`POST /login` devolve um `token` assinado. Envie-o como `Authorization: Bearer <token>`.
+`PUT`/`DELETE /users/<id>` exigem token do próprio usuário ou de um admin; só admins
+alteram `role`/`active` ou criam usuários com role diferente de `user`.
 
-Para definir `role` diferente de `user` (em `POST /users` ou `PUT /users/<id>`), é preciso enviar `Authorization: Bearer <token>`, com o token de um admin retornado por `POST /login`.
+Configure `SECRET_KEY` (veja `.env.example`); sem ela, uma chave aleatória é gerada a cada boot.
 
-<!-- generated with AI (seção "Configuração") -->
+<!-- generated with AI -->
+*generated with AI*

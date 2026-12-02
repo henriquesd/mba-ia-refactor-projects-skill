@@ -1,6 +1,6 @@
 # Phase 3 output — Project 3: task-manager-api
 
-Output of the `refactor-arch` skill after answering `y` to the Phase 2 confirmation. The skill booted the app and called every endpoint before and after the refactor.
+Output of the `refactor-arch` skill after answering `y` to the Phase 2 confirmation, on the re-run with the strengthened skill. The skill booted the app, called every endpoint before and after the refactor, and attacked the security fixes. Screenshots: `prints/p3-fase3-a.png`, `prints/p3-fase3-b.png`.
 
 ```
 ================================
@@ -8,55 +8,58 @@ PHASE 3: REFACTORING COMPLETE
 ================================
 ## New Project Structure
 task-manager-api/
-├── app.py                    thin launcher (python app.py, port 5000)
-├── application.py            create_app(): wires config, db, services, routes, errors
-├── database.py               db, transaction(), CrudMixin
-├── seed.py                   uses create_app()
-├── .env.example
-├── config/settings.py        the only file that reads env vars
-├── models/                   task.py, user.py, category.py: rules, validation, queries
-├── controllers/              task, user, category, report, system (+ json_body helper)
-├── routes/                   thin blueprints (+ category_routes.py, system_routes.py)
-├── middlewares/              error_handler.py, auth.py
-├── services/                 auth_service.py (signed tokens), notification_service.py
-└── utils/                    errors.py, dates.py   (helpers.py deleted)
+├── app.py                launcher (python app.py)
+├── application.py        composition root: create_app()
+├── config/settings.py    env vars + safe defaults (.env.example)
+├── database.py           db + transaction()
+├── models/               task.py, user.py, category.py (rules + queries + safe to_dict)
+├── controllers/          task, user, category, report, system (+ json_body helper)
+├── routes/               task, user, category, report, system (thin blueprints)
+├── middlewares/          auth.py (Bearer token guards), error_handler.py
+├── services/auth_service.py   signed, expiring tokens (itsdangerous)
+├── utils/                dates.py (utcnow), errors.py (domain errors)
+└── seed.py
 
 ## Findings addressed
-- #1 Hardcoded secrets → moved to env vars. SECRET_KEY is random per boot when not set.
-- #2 Password in responses → `to_dict` is now an allow-list with no password field.
-- #3 MD5 → werkzeug scrypt hashes.
-- #4 Anyone could be admin → setting a role other than `user` now needs an admin token.
-- #5 Fat routes → routes only route. Controllers handle the request flow, models hold the rules.
-- #6 Fake token → signed token that expires (itsdangerous).
-- #7 Debug + 0.0.0.0 → default is now debug off on 127.0.0.1. CORS is set by config.
-- #8 No composition root → `create_app()`. SMTP settings are injected from config.
-- #9 Global list → removed.
-- #10 Orphan categories → **my audit was wrong here.** The ORM already cleared `category_id`, which the baseline proved. I kept an explicit cleanup anyway.
-- #11 N+1 queries → joinedload plus GROUP BY counts.
-- #12 Duplicated logic → one `is_overdue`, one validator, one serializer per model.
-- #13 Deprecated APIs → `utcnow()` helper and `db.session.get` / `select()`. No warnings, checked with warnings treated as errors.
-- #14 Validation → bad priority, color, body or query value now gives 400, not 500.
-- #15 Error handling → one central JSON error handler. No bare `except`.
-- #16 print → `logging`.
-- #17–#20 → named constants, clearer names, dead code removed (2 unused deps too), conditionals flattened.
-
-Left open:
-- The other endpoints still have no login check. Adding one would break every client.
-- The minimum password length is still 4, because the seed data uses `1234`.
+#1  Unprotected account routes → whole-route guard: 401 → 403 (owner/admin) → only admins set role/active; sign-up with role≠user needs admin
+#2  Password hash exposed → allow-list User.to_dict(), no password
+#3  MD5 passwords → werkzeug generate/check_password_hash
+#4  Hardcoded secrets → config/settings.py from env; random SECRET_KEY per boot if unset; SMTP password removed
+#5  Fake token → signed, expiring token + auth middleware
+#6  Fat routes → routes only route; controllers run the flow; models hold rules + data
+#7  debug/0.0.0.0/open CORS → FLASK_DEBUG/HOST/CORS_ORIGINS from config (debug off, 127.0.0.1 by default)
+#8  Orphaned tasks on category delete → tasks set to category_id=NULL in the same transaction
+#9  SMTP client with literal settings → removed (service was never used)
+#10 In-memory notifications list → removed with the unused service
+#11 N+1 → joinedload + GROUP BY counts (status, priority, user, category)
+#12 Duplicated logic → Task.is_overdue, Task.clean, User.validate_* reused everywhere
+#13 Deprecated APIs → utils.dates.utcnow(), db.session.get(), 2.0-style select()
+#14 Validation → one validator per resource; bad types give 400, not 500
+#15 Bare excepts → domain errors + central error handler
+#16 print → logging
+#17 Magic values → named constants in models
+#18 Naming → p1…p5, u/t/c replaced
+#19 Verbose conditionals → expressions, isinstance
+#20 Dead code → helpers.py, notification_service.py, unused imports and marshmallow/requests deps removed
 
 ## Intentional contract changes
-- `password` is removed from every user response.
-- `/login` returns a real signed token, not `fake-jwt-token-<id>`.
-- `role` ≠ `user` on POST/PUT `/users` needs an admin bearer token (401 without one, 403 if not admin).
-- Bad input now gets a 400 JSON error instead of a 500 or 415 HTML page.
-- New validation: category color must be `#RRGGBB`; user name and `active` are checked on update.
-- The server binds to 127.0.0.1 with debug off by default. Set `HOST=0.0.0.0` to expose it.
-- **Old DBs have MD5 hashes, so run `python seed.py` again.**
+- password no longer in any user response (security)
+- login "token" is now a signed token, not "fake-jwt-token-<id>" (security)
+- PUT/DELETE /users/<id> need "Authorization: Bearer <token>": 401 without, 403 for another user (security)
+- PUT /users/<id>: non-admins get 403 when sending role/active (security)
+- POST /users with role ≠ "user": 401 without token, 403 for non-admins (security)
+- Bad input (priority "high", ?priority=abc, empty body) → 400 JSON instead of 500 / HTML (correctness)
+- Unknown routes/405 now return JSON {"error": ...} (consistency)
+- DELETE /categories/<id> sets its tasks' category_id to null (correctness)
+- Default host is 127.0.0.1 and debug is off; set HOST=0.0.0.0 / FLASK_DEBUG=true to get the old behavior (security)
+- Existing MD5 passwords no longer work → run python seed.py again
 
 ## Validation
-  ✓ Application boots without errors (`python app.py`)
-  ✓ 22/22 endpoints respond (38 calls: 28 identical, 10 differ only by the changes above)
-  ✓ Zero catalog anti-patterns remaining (apart from the 2 open items above)
+  ✓ Application boots without errors (python app.py), no tracebacks, no deprecation warnings
+  ✓ 22/22 endpoints respond as in the baseline (29 calls; 5 differences, all listed above)
+  ✓ Response values match the original on a fresh seed (stats, reports, categories, users, search)
+  ✓ Attacks: 25/25 blocked or allowed as expected (anonymous admin takeover via PUT /users/1 → 401)
+  ✓ Zero catalog anti-patterns remaining
 ================================
 ```
 

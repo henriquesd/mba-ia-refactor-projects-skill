@@ -54,16 +54,17 @@ Antes de escrever a skill, li o código dos três projetos e anotei os problemas
 
 | # | Severidade | Problema | Onde | Por que importa |
 |---|---|---|---|---|
-| 1 | CRITICAL | `User.to_dict()` devolve o hash da senha em 4 endpoints | `models/user.py:16-25` | Qualquer cliente coleta hashes. |
-| 2 | CRITICAL | MD5 sem salt para senhas | `models/user.py:27-32` | Quebrável com rainbow tables. |
-| 3 | CRITICAL | `SECRET_KEY` e senha SMTP hardcoded | `app.py:13`, `services/notification_service.py:7-10` | Segredos no repositório. |
-| 4 | HIGH | Token de login falso (`'fake-jwt-token-' + id`) | `routes/user_routes.py:207-211` | Forjável por qualquer um. |
-| 5 | HIGH | Rotas "gordas" e nenhuma camada de controller; CRUD de categorias dentro de `report_routes.py` | `routes/*.py` | As pastas existem, mas as camadas não. |
-| 6 | MEDIUM | N+1 (`User.query.get` por task, `len(u.tasks)` por usuário, 12 `COUNT`s separados) | `routes/task_routes.py:41-57`, `routes/report_routes.py:15-61` | Dezenas de queries por request. |
-| 7 | MEDIUM | APIs deprecated: `datetime.utcnow()` (Python 3.12) e `Query.get()` (SQLAlchemy 2.x) | 30+ locais | O próprio `seed.py` já emitia `DeprecationWarning`. |
-| 8 | MEDIUM | Regra "task atrasada" copiada 6× apesar de existir `Task.is_overdue()` | `routes/task_routes.py:30-39…` | Correções divergentes. |
-| 9 | LOW | Imports não usados (`os, sys, json, time…`) e helpers/constantes nunca usados | `app.py:7`, `utils/helpers.py` | Ruído; parece haver validação central, mas não há. |
-| 10 | LOW | `if x: return True else: return False`, `type(x) == list` | `models/task.py:38-60`, `models/user.py:34-38` | Leitura lenta. |
+| 1 | CRITICAL | Rotas de conta sem autenticação: `PUT /users/<id>` troca email/senha/role de qualquer conta e `DELETE /users/<id>` está aberto | `routes/user_routes.py:92-151` | Sem token, `PUT /users/1` troca email e senha do admin do seed; o atacante entra como admin e define o role que quiser. |
+| 2 | CRITICAL | `User.to_dict()` devolve o hash da senha em 4 endpoints | `models/user.py:16-25` | Qualquer cliente coleta hashes. |
+| 3 | CRITICAL | MD5 sem salt para senhas | `models/user.py:27-32` | Quebrável com rainbow tables. |
+| 4 | CRITICAL | `SECRET_KEY` e senha SMTP hardcoded | `app.py:13`, `services/notification_service.py:7-10` | Segredos no repositório. |
+| 5 | HIGH | Token de login falso (`'fake-jwt-token-' + id`) | `routes/user_routes.py:207-211` | Forjável por qualquer um. |
+| 6 | HIGH | Rotas "gordas" e nenhuma camada de controller; CRUD de categorias dentro de `report_routes.py` | `routes/*.py` | As pastas existem, mas as camadas não. |
+| 7 | MEDIUM | N+1 (`User.query.get` por task, `len(u.tasks)` por usuário, 12 `COUNT`s separados) | `routes/task_routes.py:41-57`, `routes/report_routes.py:15-61` | Dezenas de queries por request. |
+| 8 | MEDIUM | APIs deprecated: `datetime.utcnow()` (Python 3.12) e `Query.get()` (SQLAlchemy 2.x) | 30+ locais | O próprio `seed.py` já emitia `DeprecationWarning`. |
+| 9 | MEDIUM | Regra "task atrasada" copiada 6× apesar de existir `Task.is_overdue()` | `routes/task_routes.py:30-39…` | Correções divergentes. |
+| 10 | LOW | Imports não usados (`os, sys, json, time…`) e helpers/constantes nunca usados | `app.py:7`, `utils/helpers.py` | Ruído; parece haver validação central, mas não há. |
+| 11 | LOW | `if x: return True else: return False`, `type(x) == list` | `models/task.py:38-60`, `models/user.py:34-38` | Leitura lenta. |
 
 ---
 
@@ -182,10 +183,10 @@ database.py                    application.py         # NOVO: create_app() liga 
 seed.py                        database.py            # db, transaction(), CrudMixin
 models/  (sem regras)          config/settings.py     # NOVO: único arquivo que lê env vars
 routes/  (rotas gordas)        controllers/           # NOVO: task, user, category, report, system
-services/notification_service  middlewares/           # NOVO: error_handler, auth
+services/notification_service  middlewares/           # NOVO: error_handler, auth (guards por Bearer token)
 utils/helpers.py               models/                # regras, validação e queries
                                routes/                # finas; category_routes.py e system_routes.py separados
-                               services/              # auth_service (token assinado), notification_service
+                               services/              # auth_service (token assinado); notification_service removido (nunca era usado)
                                utils/                 # errors.py, dates.py (helpers.py removido)
 ```
 
@@ -211,7 +212,7 @@ utils/helpers.py               models/                # regras, validação e qu
 | Error handling centralizado | ✅ | ✅ | ✅ |
 | Entry point claro | ✅ | ✅ | ✅ |
 | Aplicação inicia sem erros | ✅ | ✅ | ✅ |
-| Endpoints originais respondem | ✅ 31/31 chamadas iguais ao baseline | ✅ 3/3 endpoints (11 chamadas) | ✅ 22/22 endpoints (38 chamadas) |
+| Endpoints originais respondem | ✅ 31/31 chamadas iguais ao baseline | ✅ 3/3 endpoints (11 chamadas) | ✅ 22/22 endpoints (29 chamadas) + 25/25 ataques |
 
 ### Screenshots e logs da validação
 
@@ -221,7 +222,7 @@ Na Fase 3, a skill sobe a aplicação original, grava a resposta de cada endpoin
 |---|---|---|---|
 | 1 | App sobe; **31/31** chamadas iguais ao baseline, fora as mudanças listadas abaixo | `reports/logs/phase3-project-1.md` | `prints/p1-*.png` |
 | 2 | App sobe; **3/3** endpoints respondem (11 chamadas) | `reports/logs/phase3-project-2.md` | `prints/p2-*.png` |
-| 3 | App sobe; **22/22** endpoints respondem (38 chamadas: 28 idênticas, 10 diferem só pelas mudanças abaixo) | `reports/logs/phase3-project-3.md` | `prints/p3-*.png` |
+| 3 | App sobe; **22/22** endpoints respondem (29 chamadas; 5 diferem só pelas mudanças abaixo); **25/25** ataques bloqueados ou permitidos como esperado (tomada do admin via `PUT /users/1` sem token → 401) | `reports/logs/phase3-project-3.md` | `prints/p3-*.png` |
 
 Os prints mostram, por projeto, a Fase 1 (`p*-fase1.png`), o relatório da Fase 2 com a pausa `[y/n]` (`p*-fase2-*.png`) e o resumo da Fase 3 com a validação (`p*-fase3*.png`).
 
@@ -238,16 +239,17 @@ Os prints mostram, por projeto, a Fase 1 (`p*-fase1.png`), o relatório da Fase 
 | P2 | `DELETE` de usuário inexistente responde 404 (antes 200); o `DELETE` remove também matrículas e pagamentos. |
 | P2 | Novo usuário sem `pwd` responde 400 (antes ganhava a senha `123456`); cartão, email, `c_id` ou JSON inválidos respondem 400; pagamento recusado não cria mais o usuário. |
 | P3 | `password` sai de todas as respostas de usuário; `/login` devolve um token assinado de verdade (antes `fake-jwt-token-<id>`). |
-| P3 | Definir `role` diferente de `user` em `POST/PUT /users` exige um bearer token de admin (401 sem token, 403 se não for admin). |
-| P3 | Entrada inválida responde 400 em JSON (antes 500 ou página HTML 415); a cor da categoria precisa ser `#RRGGBB`. Bancos antigos usam MD5, então é preciso rodar `python seed.py` de novo. |
+| P3 | Definir `role` diferente de `user` em `POST /users` exige um bearer token de admin (401 sem token, 403 se não for admin). |
+| P3 | `PUT /users/<id>` e `DELETE /users/<id>` exigem bearer token na rota inteira (401 sem token); só o dono da conta ou um admin passa (403), e só admin muda `role`/`active`. Antes, sem token, dava para trocar email e senha do admin e entrar como ele. |
+| P3 | Entrada inválida responde 400 em JSON (antes 500 ou página HTML); rota desconhecida/405 responde JSON; `DELETE /categories/<id>` zera o `category_id` das tasks. Bancos antigos usam MD5, então é preciso rodar `python seed.py` de novo. |
 
 ### Observações sobre stacks diferentes
 
 - **Python/Flask monolítico (P1):** a maior transformação. Os 4 arquivos viraram cerca de 30 módulos em `src/`, e a conexão global virou uma conexão por requisição sem mudar as respostas.
 - **Node/Express (P2):** o trabalho principal foi trocar o callback hell por `async/await` e pôr o checkout numa única transação. A skill também separou um `checkoutService` com as regras de pagamento.
 - **Python/Flask parcialmente organizado (P3):** a skill **não** recriou tudo em `src/`. Ela manteve `models/`, `routes/`, `services/` e `utils/` e adicionou só o que faltava (`controllers/`, `config/`, `middlewares/`, `application.py`). Mesmo "organizado", o projeto teve 20 findings, 4 deles CRITICAL.
-- **A validação pegou um erro da própria auditoria:** no P3, o baseline mostrou que o ORM já limpava `category_id` ao apagar uma categoria, e a skill registrou que o finding #10 estava errado. Isso mostra o valor de testar antes e depois em vez de confiar só na leitura do código.
-- **Pontos deixados em aberto de propósito** (listados na saída da Fase 3): as senhas de demonstração do seed no P1; e, no P3, as rotas de escrita sem login e o tamanho mínimo de senha 4 (o seed usa `1234`). Mudar isso quebraria todos os clientes atuais.
+- **Correção após revisão (P3):** na primeira versão, a skill protegeu só o campo `role` do `PUT /users/<id>`. Sem token, ainda dava para trocar email e senha do admin do seed e entrar como ele. A skill foi reforçada (catálogo AP-05, playbook PB-05b e Fase 3 do `SKILL.md`): autorização é por rota inteira, nunca por campo, e a Fase 3 agora **ataca** cada correção de segurança (sem token, token de outro usuário, auto-promoção de role). A skill foi rodada de novo no código original do P3; a tomada do admin via `PUT /users/1` agora responde 401.
+- **Pontos deixados em aberto de propósito** (listados na saída da Fase 3): as senhas de demonstração do seed no P1. Mudar isso quebraria todos os clientes atuais.
 
 ---
 

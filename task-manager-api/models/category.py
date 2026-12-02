@@ -1,16 +1,15 @@
-import re
+from sqlalchemy import func
 
-from database import CrudMixin, db, transaction
+from database import db, transaction
+from models.task import Task
 from utils.dates import utcnow
-from utils.errors import ValidationError
+from utils.errors import NotFoundError, ValidationError
 
 DEFAULT_COLOR = '#000000'
-COLOR_PATTERN = re.compile(r'^#[0-9a-fA-F]{6}$')
 
 
-class Category(CrudMixin, db.Model):
+class Category(db.Model):
     __tablename__ = 'categories'
-    NOT_FOUND_MESSAGE = 'Categoria não encontrada'
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
@@ -27,35 +26,53 @@ class Category(CrudMixin, db.Model):
             'created_at': str(self.created_at),
         }
 
-    @classmethod
-    def clean(cls, data, partial=False):
-        """Validate a create (partial=False) or update payload and return the fields to set."""
+    @staticmethod
+    def clean(data, partial=False):
         fields = {}
         if not partial or 'name' in data:
-            if not data.get('name'):
+            name = data.get('name')
+            if not isinstance(name, str) or not name:
                 raise ValidationError('Nome é obrigatório')
-            fields['name'] = data['name']
+            fields['name'] = name
         if not partial or 'description' in data:
             fields['description'] = data.get('description', '')
         if not partial or 'color' in data:
             color = data.get('color', DEFAULT_COLOR)
-            if not isinstance(color, str) or not COLOR_PATTERN.match(color):
-                raise ValidationError('Cor inválida. Use o formato #RRGGBB')
+            if not isinstance(color, str):
+                raise ValidationError('Cor inválida')
             fields['color'] = color
         return fields
 
     @classmethod
+    def find_or_fail(cls, category_id):
+        category = db.session.get(cls, category_id)
+        if category is None:
+            raise NotFoundError('Categoria não encontrada')
+        return category
+
+    @classmethod
+    def all(cls):
+        return db.session.scalars(db.select(cls)).all()
+
+    @classmethod
+    def count(cls):
+        return db.session.scalar(db.select(func.count(cls.id)))
+
+    @classmethod
     def create(cls, fields):
-        return cls(**fields).save()
+        category = cls(**fields)
+        db.session.add(category)
+        db.session.commit()
+        return category
 
     def update(self, fields):
         for key, value in fields.items():
             setattr(self, key, value)
-        return self.save()
+        db.session.commit()
+        return self
 
     def delete(self):
-        # Detach the tasks first so none keeps pointing at a missing category.
+        """Delete the category and detach its tasks in the same transaction."""
         with transaction() as session:
-            for task in self.tasks:
-                task.category_id = None
+            session.execute(db.update(Task).where(Task.category_id == self.id).values(category_id=None))
             session.delete(self)
