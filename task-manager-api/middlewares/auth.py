@@ -1,18 +1,26 @@
-from flask import request
+from flask import current_app, request
 
+from database import db
 from models.user import User
-from services.auth_service import read_user_id
 from utils.errors import ForbiddenError, UnauthorizedError
+
+BEARER_PREFIX = 'Bearer '
+
+
+def token_service():
+    return current_app.extensions['token_service']
 
 
 def current_user():
-    """The active user behind the `Authorization: Bearer <token>` header, or None."""
-    scheme, _, token = request.headers.get('Authorization', '').partition(' ')
-    if scheme.lower() != 'bearer' or not token:
+    """The active user behind the request's bearer token, or None."""
+    header = request.headers.get('Authorization', '')
+    if not header.startswith(BEARER_PREFIX):
         return None
-    user_id = read_user_id(token.strip())
-    user = User.find(user_id) if user_id is not None else None
-    return user if user and user.active else None
+    user_id = token_service().verify(header[len(BEARER_PREFIX):].strip())
+    if user_id is None:
+        return None
+    user = db.session.get(User, user_id)
+    return user if user is not None and user.active else None
 
 
 def require_auth():

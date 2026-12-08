@@ -1,30 +1,19 @@
-from datetime import datetime
-
-from sqlalchemy import func
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import joinedload
 
 from database import db
 from utils.dates import utcnow
-from utils.errors import NotFoundError, ValidationError
+from utils.errors import NotFoundError
 
 STATUSES = ('pending', 'in_progress', 'done', 'cancelled')
-DEFAULT_STATUS = 'pending'
-DONE_STATUS = 'done'
 CLOSED_STATUSES = ('done', 'cancelled')
-
+DEFAULT_STATUS = 'pending'
 MIN_PRIORITY = 1
 MAX_PRIORITY = 5
 DEFAULT_PRIORITY = 3
-HIGH_PRIORITY_MAX = 2  # priorities 1 and 2 count as "high priority"
-PRIORITY_LABELS = {1: 'critical', 2: 'high', 3: 'medium', 4: 'low', 5: 'minimal'}
-
+HIGH_PRIORITY_MAX = 2
 MIN_TITLE_LENGTH = 3
 MAX_TITLE_LENGTH = 200
-DUE_DATE_FORMAT = '%Y-%m-%d'
-
-
-def completion_rate(done, total):
-    return round((done / total) * 100, 2) if total > 0 else 0
 
 
 class Task(db.Model):
@@ -60,63 +49,49 @@ class Task(db.Model):
             'tags': self.tags.split(',') if self.tags else [],
         }
 
+    def to_summary_dict(self, now=None):
+        return {
+            'id': self.id,
+            'title': self.title,
+            'description': self.description,
+            'status': self.status,
+            'priority': self.priority,
+            'created_at': str(self.created_at),
+            'due_date': str(self.due_date) if self.due_date else None,
+            'overdue': self.is_overdue(now),
+        }
+
     def is_overdue(self, now=None):
         now = now or utcnow()
         return bool(self.due_date and self.due_date < now and self.status not in CLOSED_STATUSES)
 
-    # --- validation -------------------------------------------------------
-
-    @classmethod
-    def clean(cls, data, partial=False):
-        """Validate a create (partial=False) or update (partial=True) payload."""
-        fields = {}
-        if not partial or 'title' in data:
-            fields['title'] = _clean_title(data.get('title'))
-        if not partial or 'description' in data:
-            fields['description'] = data.get('description', '')
-        if not partial or 'status' in data:
-            fields['status'] = _clean_status(data.get('status', DEFAULT_STATUS))
-        if not partial or 'priority' in data:
-            fields['priority'] = _clean_priority(data.get('priority', DEFAULT_PRIORITY))
-        for key in ('user_id', 'category_id'):
-            if not partial or key in data:
-                fields[key] = _clean_id(data.get(key), key)
-        if not partial or 'due_date' in data:
-            fields['due_date'] = _clean_due_date(data.get('due_date'))
-        if not partial or 'tags' in data:
-            fields['tags'] = _clean_tags(data.get('tags'))
-        return fields
-
     @staticmethod
-    def clean_filter_int(value, message):
-        try:
-            return int(value)
-        except ValueError:
-            raise ValidationError(message)
-
-    # --- queries ----------------------------------------------------------
+    def overdue_clause(now):
+        """SQL form of is_overdue(), for counting in the database."""
+        return and_(Task.due_date.is_not(None), Task.due_date < now, Task.status.not_in(CLOSED_STATUSES))
 
     @classmethod
-    def find_or_fail(cls, task_id):
+    def get_or_404(cls, task_id):
         task = db.session.get(cls, task_id)
         if task is None:
             raise NotFoundError('Task não encontrada')
         return task
 
     @classmethod
-    def all_with_relations(cls):
-        query = db.select(cls).options(joinedload(cls.user), joinedload(cls.category))
+    def list_with_relations(cls):
+        query = select(cls).options(joinedload(cls.user), joinedload(cls.category))
         return db.session.scalars(query).all()
 
     @classmethod
-    def for_user(cls, user_id):
-        return db.session.scalars(db.select(cls).filter_by(user_id=user_id)).all()
+    def list_for_user(cls, user_id):
+        return db.session.scalars(select(cls).where(cls.user_id == user_id)).all()
 
     @classmethod
     def search(cls, text=None, status=None, priority=None, user_id=None):
-        query = db.select(cls)
+        query = select(cls)
         if text:
-            query = query.where(db.or_(cls.title.like(f'%{text}%'), cls.description.like(f'%{text}%')))
+            pattern = f'%{text}%'
+            query = query.where(or_(cls.title.like(pattern), cls.description.like(pattern)))
         if status:
             query = query.where(cls.status == status)
         if priority is not None:
@@ -126,50 +101,28 @@ class Task(db.Model):
         return db.session.scalars(query).all()
 
     @classmethod
-    def count(cls):
-        return db.session.scalar(db.select(func.count(cls.id)))
+    def count_by(cls, column, *conditions):
+        query = select(column, func.count()).where(*conditions).group_by(column)
+        return dict(db.session.execute(query).all())
 
     @classmethod
-    def count_by(cls, column):
-        rows = db.session.execute(db.select(column, func.count(cls.id)).group_by(column)).all()
-        return dict(rows)
+    def count(cls, *conditions):
+        return db.session.scalar(select(func.count()).select_from(cls).where(*conditions))
 
     @classmethod
-    def count_by_status(cls):
-        counts = cls.count_by(cls.status)
-        return {status: counts.get(status, 0) for status in STATUSES}
-
-    @classmethod
-    def count_by_priority(cls):
-        counts = cls.count_by(cls.priority)
-        return {label: counts.get(priority, 0) for priority, label in PRIORITY_LABELS.items()}
-
-    @classmethod
-    def totals_by_user(cls):
-        """{user_id: (total_tasks, done_tasks)} in one query."""
-        done = func.sum(db.case((cls.status == DONE_STATUS, 1), else_=0))
-        rows = db.session.execute(
-            db.select(cls.user_id, func.count(cls.id), done).group_by(cls.user_id)
-        ).all()
-        return {user_id: (total, done_count or 0) for user_id, total, done_count in rows}
-
-    @classmethod
-    def overdue(cls, now):
-        query = db.select(cls).where(
-            cls.due_date.is_not(None), cls.due_date < now, cls.status.not_in(CLOSED_STATUSES)
-        )
-        return db.session.scalars(query).all()
-
-    @classmethod
-    def count_created_since(cls, since):
-        return db.session.scalar(db.select(func.count(cls.id)).where(cls.created_at >= since))
-
-    @classmethod
-    def count_done_since(cls, since):
-        query = db.select(func.count(cls.id)).where(cls.status == DONE_STATUS, cls.updated_at >= since)
-        return db.session.scalar(query)
-
-    # --- writes -----------------------------------------------------------
+    def stats(cls):
+        by_status = cls.count_by(cls.status)
+        total = sum(by_status.values())
+        done = by_status.get('done', 0)
+        return {
+            'total': total,
+            'pending': by_status.get('pending', 0),
+            'in_progress': by_status.get('in_progress', 0),
+            'done': done,
+            'cancelled': by_status.get('cancelled', 0),
+            'overdue': cls.count(cls.overdue_clause(utcnow())),
+            'completion_rate': completion_rate(done, total),
+        }
 
     @classmethod
     def create(cls, fields):
@@ -179,9 +132,8 @@ class Task(db.Model):
         return task
 
     def update(self, fields):
-        for key, value in fields.items():
-            setattr(self, key, value)
-        self.updated_at = utcnow()
+        for name, value in fields.items():
+            setattr(self, name, value)
         db.session.commit()
         return self
 
@@ -189,52 +141,11 @@ class Task(db.Model):
         db.session.delete(self)
         db.session.commit()
 
-
-def _clean_title(title):
-    if not isinstance(title, str) or not title:
-        raise ValidationError('Título é obrigatório')
-    if len(title) < MIN_TITLE_LENGTH:
-        raise ValidationError('Título muito curto')
-    if len(title) > MAX_TITLE_LENGTH:
-        raise ValidationError('Título muito longo')
-    return title
+    @classmethod
+    def delete_for_user(cls, user_id):
+        """Deletes a user's tasks inside the caller's transaction (no commit)."""
+        db.session.execute(delete(cls).where(cls.user_id == user_id))
 
 
-def _clean_status(status):
-    if status not in STATUSES:
-        raise ValidationError('Status inválido')
-    return status
-
-
-def _clean_priority(priority):
-    if isinstance(priority, bool) or not isinstance(priority, int) \
-            or not MIN_PRIORITY <= priority <= MAX_PRIORITY:
-        raise ValidationError('Prioridade deve ser entre 1 e 5')
-    return priority
-
-
-def _clean_id(value, field):
-    if not value:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValidationError(f'{field} inválido')
-    return value
-
-
-def _clean_due_date(value):
-    if not value:
-        return None
-    try:
-        return datetime.strptime(value, DUE_DATE_FORMAT)
-    except (TypeError, ValueError):
-        raise ValidationError('Formato de data inválido. Use YYYY-MM-DD')
-
-
-def _clean_tags(tags):
-    if not tags:
-        return None
-    if isinstance(tags, list):
-        return ','.join(str(tag) for tag in tags)
-    if isinstance(tags, str):
-        return tags
-    raise ValidationError('Tags inválidas')
+def completion_rate(done, total):
+    return round((done / total) * 100, 2) if total > 0 else 0

@@ -1,18 +1,37 @@
-import hmac
+"""Autenticação por token Bearer e guarda de rotas administrativas."""
 from functools import wraps
 
 from flask import current_app, request
 
-from src.errors import ForbiddenError
+from src.database.session import get_db
+from src.models import usuario as usuario_model
+from src.models.errors import ForbiddenError, UnauthorizedError
+
+_PREFIXO = "Bearer "
 
 
-def require_admin(view):
-    """Allows the request only with header X-Admin-Token equal to ADMIN_TOKEN (disabled if unset)."""
-    @wraps(view)
+def usuario_atual():
+    cabecalho = request.headers.get("Authorization", "")
+    if not cabecalho.startswith(_PREFIXO):
+        return None
+    usuario_id = current_app.extensions["token_service"].ler(cabecalho[len(_PREFIXO):].strip())
+    if usuario_id is None:
+        return None
+    return usuario_model.buscar_por_id(get_db(), usuario_id)
+
+
+def require_auth():
+    usuario = usuario_atual()
+    if usuario is None:
+        raise UnauthorizedError("Token inválido ou ausente")
+    return usuario
+
+
+def require_admin(fn):
+    """Protege a rota inteira: 401 sem token válido, 403 se não for admin."""
+    @wraps(fn)
     def wrapper(*args, **kwargs):
-        esperado = current_app.config["ADMIN_TOKEN"]
-        recebido = request.headers.get("X-Admin-Token", "")
-        if not esperado or not hmac.compare_digest(recebido.encode(), esperado.encode()):
+        if not usuario_model.is_admin(require_auth()):
             raise ForbiddenError("Acesso restrito a administradores")
-        return view(*args, **kwargs)
+        return fn(*args, **kwargs)
     return wrapper

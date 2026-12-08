@@ -20,7 +20,7 @@ def register_error_handlers(app):
         return jsonify({'error': err.description}), err.code
 
     @app.errorhandler(Exception)
-    def handle_unexpected_error(err):
+    def handle_unexpected(err):
         db.session.rollback()
         logger.exception('Unhandled error')
         return jsonify({'error': 'Erro interno'}), 500

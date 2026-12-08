@@ -1,26 +1,31 @@
-class AppError(Exception):
-    status_code = 500
+"""Erros de domínio; o middleware de erros traduz cada um em status HTTP."""
 
+
+class AppError(Exception):
     def __init__(self, message):
         super().__init__(message)
         self.message = message
 
 
 class ValidationError(AppError):
-    status_code = 400
+    pass
 
 
 class BusinessRuleError(AppError):
-    status_code = 400
+    pass
 
 
 class UnauthorizedError(AppError):
-    status_code = 401
+    pass
 
 
 class ForbiddenError(AppError):
-    status_code = 403
+    pass
 
 
 class NotFoundError(AppError):
-    status_code = 404
+    pass
+
+
+class ConflictError(AppError):
+    pass

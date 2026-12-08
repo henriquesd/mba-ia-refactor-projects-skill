@@ -152,8 +152,10 @@ then add field rules (only admins change `role`/`active`); restrict scope, or re
 **Signals**
 - `debug=True`, `DEBUG = True`, `app.run(debug=True, host="0.0.0.0")` hardcoded.
 - CORS open to `*` with no config option.
+- CORS read from env but with `*` as the default (`os.environ.get("CORS_ORIGINS", "*")`,
+  `process.env.CORS_ORIGINS || '*'`) or `CORS_ORIGINS=*` in `.env.example` — still open.
 - Environment label hardcoded (`"ambiente": "producao"`) while debug is on.
-**Fix**: read from config/env with safe defaults (PB-01).
+**Fix**: read from config/env with safe defaults — for CORS a restricted origin list (PB-01).
 
 ### AP-12 — Fake or missing authentication token
 **Signals**

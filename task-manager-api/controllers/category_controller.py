@@ -1,27 +1,57 @@
 from flask import jsonify
 
-from controllers import json_body
-from models.category import Category
+from controllers.common import json_body
+from models.category import DEFAULT_COLOR, Category
 from models.task import Task
+from utils.errors import ValidationError
+
+
+def _clean_name(name):
+    if not name or not isinstance(name, str):
+        raise ValidationError('Nome é obrigatório')
+    return name
+
+
+def _clean_color(color):
+    if not Category.is_valid_color(color):
+        raise ValidationError('Cor inválida. Use o formato #RRGGBB')
+    return color
 
 
 def list_categories():
-    counts = Task.count_by(Task.category_id)
-    result = [category.to_dict() | {'task_count': counts.get(category.id, 0)} for category in Category.all()]
+    task_counts = Task.count_by(Task.category_id)
+    result = []
+    for category in Category.list_all():
+        data = category.to_dict()
+        data['task_count'] = task_counts.get(category.id, 0)
+        result.append(data)
     return jsonify(result), 200
 
 
 def create_category():
-    category = Category.create(Category.clean(json_body()))
+    data = json_body()
+    category = Category.create({
+        'name': _clean_name(data.get('name')),
+        'description': data.get('description', ''),
+        'color': _clean_color(data.get('color', DEFAULT_COLOR)),
+    })
     return jsonify(category.to_dict()), 201
 
 
 def update_category(category_id):
-    category = Category.find_or_fail(category_id)
-    category.update(Category.clean(json_body(), partial=True))
+    category = Category.get_or_404(category_id)
+    data = json_body()
+    fields = {}
+    if 'name' in data:
+        fields['name'] = _clean_name(data['name'])
+    if 'description' in data:
+        fields['description'] = data['description']
+    if 'color' in data:
+        fields['color'] = _clean_color(data['color'])
+    category.update(fields)
     return jsonify(category.to_dict()), 200
 
 
 def delete_category(category_id):
-    Category.find_or_fail(category_id).delete()
+    Category.get_or_404(category_id).delete()
     return jsonify({'message': 'Categoria deletada'}), 200

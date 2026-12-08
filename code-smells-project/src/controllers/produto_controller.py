@@ -1,45 +1,54 @@
-import logging
-
 from flask import jsonify, request
 
-from src.controllers import validators
 from src.database.session import get_db
-from src.models import produto
-
-logger = logging.getLogger(__name__)
+from src.models import produto as produto_model
+from src.models.errors import ValidationError
 
 
 def listar_produtos():
-    produtos = produto.listar(get_db())
-    return jsonify({"dados": produtos, "sucesso": True}), 200
+    return jsonify({"dados": produto_model.listar(get_db()), "sucesso": True}), 200
 
 
-def buscar_produto(produto_id):
-    return jsonify({"dados": produto.buscar_por_id(get_db(), produto_id), "sucesso": True}), 200
-
-
-def buscar_produtos():
-    filtros = validators.validar_filtros_busca(request.args)
-    resultados = produto.buscar(get_db(), **filtros)
-    return jsonify({"dados": resultados, "total": len(resultados), "sucesso": True}), 200
+def buscar_produto(id):
+    return jsonify({"dados": produto_model.obter(get_db(), id), "sucesso": True}), 200
 
 
 def criar_produto():
-    dados = validators.validar_produto(request.get_json(silent=True))
-    produto_id = produto.criar(get_db(), dados)
-    logger.info("Produto criado com ID %s", produto_id)
+    campos = produto_model.validar(request.get_json(silent=True))
+    produto_id = produto_model.criar(get_db(), campos)
     return jsonify({"dados": {"id": produto_id}, "sucesso": True, "mensagem": "Produto criado"}), 201
 
 
-def atualizar_produto(produto_id):
+def atualizar_produto(id):
     db = get_db()
-    produto.buscar_por_id(db, produto_id)
-    dados = validators.validar_produto(request.get_json(silent=True))
-    produto.atualizar(db, produto_id, dados)
+    produto_model.obter(db, id)
+    produto_model.atualizar(db, id, produto_model.validar(request.get_json(silent=True)))
     return jsonify({"sucesso": True, "mensagem": "Produto atualizado"}), 200
 
 
-def deletar_produto(produto_id):
-    produto.deletar(get_db(), produto_id)
-    logger.info("Produto %s deletado", produto_id)
+def deletar_produto(id):
+    db = get_db()
+    produto_model.obter(db, id)
+    produto_model.desativar(db, id)
     return jsonify({"sucesso": True, "mensagem": "Produto deletado"}), 200
+
+
+def buscar_produtos():
+    resultados = produto_model.buscar(
+        get_db(),
+        termo=request.args.get("q", ""),
+        categoria=request.args.get("categoria") or None,
+        preco_min=_preco_query("preco_min"),
+        preco_max=_preco_query("preco_max"),
+    )
+    return jsonify({"dados": resultados, "total": len(resultados), "sucesso": True}), 200
+
+
+def _preco_query(nome):
+    valor = request.args.get(nome)
+    if not valor:
+        return None
+    try:
+        return float(valor)
+    except ValueError as e:
+        raise ValidationError(f"{nome} deve ser numérico") from e

@@ -1,10 +1,10 @@
+"""Ponto de entrada: `python app.py`."""
 import logging
 
 from src.app import create_app
-from src.config.settings import Settings
 
 app = create_app()
 
 if __name__ == "__main__":
-    logging.getLogger(__name__).info("Servidor rodando em http://%s:%s", Settings.HOST, Settings.PORT)
-    app.run(host=Settings.HOST, port=Settings.PORT, debug=Settings.DEBUG)
+    logging.getLogger(__name__).info("Servidor iniciado em http://%s:%s", app.config["HOST"], app.config["PORT"])
+    app.run(host=app.config["HOST"], port=app.config["PORT"], debug=app.config["DEBUG"])

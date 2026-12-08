@@ -147,14 +147,14 @@ app.py         (88 linhas)    app.py                        # launcher: python a
 controllers.py (292)          src/
 models.py      (314)          ├── app.py                    # composition root (create_app)
 database.py    (86)           ├── config/settings.py        # env vars
-                              ├── database/connection.py    # schema, seed, transaction(), upgrade de senhas
+                              ├── database/connection.py    # connect(), schema, transaction()
+                              ├── database/seed.py          # seed com senhas em hash, migração de senhas antigas
                               ├── database/session.py       # uma conexão por request (flask.g)
-                              ├── errors.py                 # exceções de domínio
-                              ├── models/                   # produto, usuario, pedido, relatorio, admin
-                              ├── controllers/              # produto, usuario, pedido, relatorio, sistema, admin + validators
+                              ├── models/                   # errors, produto, usuario, pedido, relatorio, sistema
+                              ├── controllers/              # produto, usuario, pedido, relatorio, sistema, admin
                               ├── views/routes.py           # URL → controller
-                              ├── middlewares/              # error_handler, auth (X-Admin-Token)
-                              └── services/                 # notification_service, token_service
+                              ├── middlewares/              # error_handler, auth (Bearer token, require_admin)
+                              └── services/                 # password_service, token_service, notification_service
 ```
 
 **Projeto 2 — ecommerce-api-legacy**
@@ -179,14 +179,15 @@ src/utils.js      (25)         ├── server.js                 # composition
 ```
 ANTES                          DEPOIS
 app.py                         app.py                 # launcher fino (python app.py)
-database.py                    application.py         # NOVO: create_app() liga config, db, services, rotas, erros
-seed.py                        database.py            # db, transaction(), CrudMixin
-models/  (sem regras)          config/settings.py     # NOVO: único arquivo que lê env vars
-routes/  (rotas gordas)        controllers/           # NOVO: task, user, category, report, system
-services/notification_service  middlewares/           # NOVO: error_handler, auth (guards por Bearer token)
-utils/helpers.py               models/                # regras, validação e queries
+database.py                    app_factory.py         # NOVO: create_app() liga config, db, rotas, erros
+seed.py                        database.py
+models/  (sem regras)          seed.py
+routes/  (rotas gordas)        config/settings.py     # NOVO: único arquivo que lê env vars
+services/notification_service  controllers/           # NOVO: task, user, category, report, system, common
+utils/helpers.py               middlewares/           # NOVO: error_handler, auth (guards por Bearer token)
+                               models/                # task, user, category, report: regras, validação e queries
                                routes/                # finas; category_routes.py e system_routes.py separados
-                               services/              # auth_service (token assinado); notification_service removido (nunca era usado)
+                               services/              # token_service (token assinado); notification_service removido (nunca era usado)
                                utils/                 # errors.py, dates.py (helpers.py removido)
 ```
 
@@ -212,7 +213,8 @@ utils/helpers.py               models/                # regras, validação e qu
 | Error handling centralizado | ✅ | ✅ | ✅ |
 | Entry point claro | ✅ | ✅ | ✅ |
 | Aplicação inicia sem erros | ✅ | ✅ | ✅ |
-| Endpoints originais respondem | ✅ 31/31 chamadas iguais ao baseline | ✅ 3/3 endpoints (11 chamadas) | ✅ 22/22 endpoints (29 chamadas) + 25/25 ataques |
+| Endpoints originais respondem | ✅ 19/19 rotas (25/25 chamadas) + 32/32 ataques | ✅ 3/3 endpoints (11 chamadas) | ✅ 22/22 endpoints (25/25 chamadas) + 37/37 ataques |
+| CORS restrito por padrão (sem `*`) | ✅ | — (sem CORS) | ✅ |
 
 ### Screenshots e logs da validação
 
@@ -220,11 +222,11 @@ Na Fase 3, a skill sobe a aplicação original, grava a resposta de cada endpoin
 
 | Projeto | Resultado da Fase 3 | Saída completa | Screenshots |
 |---|---|---|---|
-| 1 | App sobe; **31/31** chamadas iguais ao baseline, fora as mudanças listadas abaixo | `reports/logs/phase3-project-1.md` | `prints/p1-*.png` |
+| 1 | App sobe; **25/25** chamadas com o mesmo status do baseline (19/19 rotas), fora as mudanças listadas abaixo; **32/32** ataques bloqueados, incluindo CORS (`http://evil.example` recusado) | `reports/logs/phase3-project-1.md` | `prints/p1-*.png` |
 | 2 | App sobe; **3/3** endpoints respondem (11 chamadas) | `reports/logs/phase3-project-2.md` | `prints/p2-*.png` |
-| 3 | App sobe; **22/22** endpoints respondem (29 chamadas; 5 diferem só pelas mudanças abaixo); **25/25** ataques bloqueados ou permitidos como esperado (tomada do admin via `PUT /users/1` sem token → 401) | `reports/logs/phase3-project-3.md` | `prints/p3-*.png` |
+| 3 | App sobe; **22/22** endpoints respondem (25/25 chamadas; só diferem pela remoção de `password`); **37/37** ataques de segurança, CORS e correção passam (tomada do admin via `PUT /users/1` sem token → 401) | `reports/logs/phase3-project-3.md` | `prints/p3-*.png` |
 
-Os prints mostram, por projeto, a Fase 1 (`p*-fase1.png`), o relatório da Fase 2 com a pausa `[y/n]` (`p*-fase2-*.png`) e o resumo da Fase 3 com a validação (`p*-fase3*.png`).
+Os prints mostram, por projeto, a Fase 1 (`p*-fase1*.png`), o relatório da Fase 2 (`p*-fase2-*.png`) e o resumo da Fase 3 com a validação (`p*-fase3*.png`).
 
 ### Mudanças de contrato intencionais (todas por segurança ou correção)
 
@@ -232,9 +234,11 @@ Os prints mostram, por projeto, a Fase 1 (`p*-fase1.png`), o relatório da Fase 
 |---|---|
 | P1 | `GET /usuarios` e `/usuarios/<id>` não devolvem mais `senha`; `/health` não devolve `secret_key`, `db_path`, `debug`. |
 | P1 | `POST /login` ganha a chave `token`; login com SQL injection agora responde 401. |
-| P1 | `/admin/*` responde 403 sem `X-Admin-Token` válido; `/admin/query` rejeita o que não for `SELECT` (400). |
-| P1 | Erros sempre trazem `"sucesso": false`; URL desconhecida responde 404 em JSON; entrada inválida responde 400 (antes 500 ou aceita); status de pedido inexistente responde 404 (antes 200). |
+| P1 | `/admin/*` exige `Authorization: Bearer <token de admin>` (401 sem token ou token inválido, 403 para não-admin); `/admin/query` aceita só um `SELECT`, numa conexão somente leitura (400 para o resto). |
+| P1 | Erros sempre trazem `"sucesso": false`; URL desconhecida responde 404 em JSON; entrada inválida responde 400 (antes 500 ou aceita); status de pedido inexistente responde 404 (antes 200); email duplicado responde 409. |
+| P1 | `DELETE /produtos/<id>` vira exclusão lógica: o produto some das leituras, e os pedidos antigos mantêm o nome. |
 | P1, P3 | O host padrão passa a ser `127.0.0.1` com debug desligado (`HOST=0.0.0.0` para expor). A porta continua 5000. |
+| P1, P3 | CORS deixa de aceitar qualquer origem: o padrão é `http://localhost:3000,http://127.0.0.1:3000` (nunca `*`, nem no código nem no `.env.example`). Outro ambiente define a própria lista em `CORS_ORIGINS`. |
 | P2 | `GET /api/admin/financial-report` e `DELETE /api/users/:id` exigem o header `X-Admin-Token` (401 sem ele); ficam bloqueados se `ADMIN_TOKEN` não estiver definido. |
 | P2 | `DELETE` de usuário inexistente responde 404 (antes 200); o `DELETE` remove também matrículas e pagamentos. |
 | P2 | Novo usuário sem `pwd` responde 400 (antes ganhava a senha `123456`); cartão, email, `c_id` ou JSON inválidos respondem 400; pagamento recusado não cria mais o usuário. |
@@ -247,9 +251,10 @@ Os prints mostram, por projeto, a Fase 1 (`p*-fase1.png`), o relatório da Fase 
 
 - **Python/Flask monolítico (P1):** a maior transformação. Os 4 arquivos viraram cerca de 30 módulos em `src/`, e a conexão global virou uma conexão por requisição sem mudar as respostas.
 - **Node/Express (P2):** o trabalho principal foi trocar o callback hell por `async/await` e pôr o checkout numa única transação. A skill também separou um `checkoutService` com as regras de pagamento.
-- **Python/Flask parcialmente organizado (P3):** a skill **não** recriou tudo em `src/`. Ela manteve `models/`, `routes/`, `services/` e `utils/` e adicionou só o que faltava (`controllers/`, `config/`, `middlewares/`, `application.py`). Mesmo "organizado", o projeto teve 20 findings, 4 deles CRITICAL.
+- **Python/Flask parcialmente organizado (P3):** a skill **não** recriou tudo em `src/`. Ela manteve `models/`, `routes/`, `services/` e `utils/` e adicionou só o que faltava (`controllers/`, `config/`, `middlewares/`, `app_factory.py`). Mesmo "organizado", o projeto teve 20 findings, 4 deles CRITICAL.
 - **Correção após revisão (P3):** na primeira versão, a skill protegeu só o campo `role` do `PUT /users/<id>`. Sem token, ainda dava para trocar email e senha do admin do seed e entrar como ele. A skill foi reforçada (catálogo AP-05, playbook PB-05b e Fase 3 do `SKILL.md`): autorização é por rota inteira, nunca por campo, e a Fase 3 agora **ataca** cada correção de segurança (sem token, token de outro usuário, auto-promoção de role). A skill foi rodada de novo no código original do P3; a tomada do admin via `PUT /users/1` agora responde 401.
-- **Pontos deixados em aberto de propósito** (listados na saída da Fase 3): as senhas de demonstração do seed no P1. Mudar isso quebraria todos os clientes atuais.
+- **Correção após revisão (P1, P3 — CORS):** o AP-11 recomendava ler o CORS do ambiente com padrão seguro, mas os dois `settings.py` ainda usavam `*` como padrão de `CORS_ORIGINS`. O PB-01 do playbook agora exige uma lista restrita de origens como padrão (nunca `*`, nem no `.env.example`). O catálogo (AP-11) passou a tratar `*` como padrão como CORS aberto, e a Fase 3 do `SKILL.md` ganhou um teste de CORS. A skill foi rodada de novo no código original do P1 e do P3: `Origin: http://evil.example` não recebe `Access-Control-Allow-Origin`, e `http://localhost:3000` recebe a própria origem de volta (não `*`).
+- **Pontos deixados em aberto de propósito** (listados na saída da Fase 3): no P1, as rotas de escrita de produtos e pedidos continuam públicas, e as senhas de demonstração dos clientes do seed continuam conhecidas (guardadas em hash). Mudar isso quebraria o contrato original.
 
 ---
 
@@ -294,12 +299,16 @@ A skill imprime a Fase 1, depois o relatório da Fase 2, e **para** com `Proceed
 # Projeto 1 — http://localhost:5000
 cd code-smells-project
 pip install -r requirements.txt
-ADMIN_TOKEN=test123 python app.py
+rm -f loja.db                                    # o admin do seed é criado no primeiro boot
+SEED_ADMIN_PASSWORD=admin123 python app.py
 curl localhost:5000/health
 curl localhost:5000/produtos
 curl -X POST localhost:5000/login -H "Content-Type: application/json" -d '{"email":"joao@email.com","senha":"123456"}'
-curl -X POST localhost:5000/admin/reset-db                              # 403
-curl -X POST localhost:5000/admin/reset-db -H "X-Admin-Token: test123"  # 200
+curl -X POST localhost:5000/login -H "Content-Type: application/json" -d '{"email":"admin@loja.com","senha":"admin123"}'   # copie o "token"
+curl -X POST localhost:5000/admin/reset-db                                        # 401
+curl -X POST localhost:5000/admin/reset-db -H "Authorization: Bearer <token>"     # 200
+curl -si localhost:5000/health -H "Origin: http://evil.example" | grep -i access-control   # nada (CORS recusa)
+curl -si localhost:5000/health -H "Origin: http://localhost:3000" | grep -i access-control # http://localhost:3000
 
 # Projeto 2 — http://localhost:3000
 cd ../ecommerce-api-legacy

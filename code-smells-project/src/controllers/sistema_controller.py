@@ -1,13 +1,14 @@
-from flask import current_app, jsonify
+from flask import jsonify
 
+from src.config.settings import APP_VERSION
 from src.database.session import get_db
-from src.models import pedido, produto, usuario
+from src.models import sistema as sistema_model
 
 
 def index():
     return jsonify({
         "mensagem": "Bem-vindo à API da Loja",
-        "versao": current_app.config["VERSION"],
+        "versao": APP_VERSION,
         "endpoints": {
             "produtos": "/produtos",
             "usuarios": "/usuarios",
@@ -20,15 +21,9 @@ def index():
 
 
 def health_check():
-    db = get_db()
     return jsonify({
         "status": "ok",
         "database": "connected",
-        "counts": {
-            "produtos": produto.contar(db),
-            "usuarios": usuario.contar(db),
-            "pedidos": pedido.contar(db),
-        },
-        "versao": current_app.config["VERSION"],
-        "ambiente": current_app.config["APP_ENV"],
+        "counts": sistema_model.contagens(get_db()),
+        "versao": APP_VERSION,
     }), 200

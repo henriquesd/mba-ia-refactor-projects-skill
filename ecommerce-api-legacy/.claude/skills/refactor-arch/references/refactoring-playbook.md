@@ -23,11 +23,19 @@ class Settings:
     HOST = os.environ.get("HOST", "127.0.0.1")
     PORT = int(os.environ.get("PORT", "5000"))
     DB_PATH = os.environ.get("DB_PATH", "loja.db")
+    # CORS: restricted allow-list by default — never "*" as the fallback.
+    CORS_ORIGINS = [o.strip() for o in os.environ.get(
+        "CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if o.strip()]
 ```
 ```python
 app.config.from_object(Settings)
+CORS(app, origins=Settings.CORS_ORIGINS)
 app.run(host=Settings.HOST, port=Settings.PORT, debug=Settings.DEBUG)
 ```
+**CORS rule**: the *default* must be a short explicit list of known origins (local
+frontend dev URLs). `*` must never be the fallback value in code nor the value in
+`.env.example` — reading `"*"` from the environment by default is still AP-11. Opening to
+every origin is a deliberate operator choice made in the real environment, not a default.
 Node equivalent:
 ```js
 // before: const config = { dbPass: "senha_super_secreta_prod_123", paymentGatewayKey: "pk_live_..." }
@@ -36,7 +44,9 @@ module.exports = Object.freeze({
   port: Number(process.env.PORT || 3000),
   paymentGatewayKey: process.env.PAYMENT_GATEWAY_KEY || '',   // no literal secret
   smtpUser: process.env.SMTP_USER || '',
+  corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:3000').split(',').map(s => s.trim()).filter(Boolean),
 });
+// app.use(cors({ origin: settings.corsOrigins }))  — never cors() with no options
 ```
 Add a `.env.example` listing the variables (no real values).
 

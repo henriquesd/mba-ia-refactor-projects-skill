@@ -123,6 +123,9 @@ findings, respect that in Phase 3.
    - Secrets/config come from environment variables via the config module. Non-secret
      settings may have safe development defaults; secrets must not have real-looking
      hardcoded defaults (generate a random dev value at boot or require the variable).
+   - **CORS defaults to a restricted origin list**, never `*` — not in code, not in
+     `.env.example`. Use explicit local dev origins (e.g. `http://localhost:3000`) and let
+     the real environment set its own list (PB-01).
    - Do not add new third-party dependencies unless unavoidable; prefer the standard
      library and what the framework already ships with.
    - **Authorization is per route, never per field.** For every route that creates
@@ -146,6 +149,9 @@ findings, respect that in Phase 3.
      for every field the route accepts (email, password, role, …), not only the one in the
      finding. Concretely: try to take over a seeded admin without a token
      (`PUT /users/<admin_id>` with a new email + password) — it must fail.
+   - **Check CORS** with no `CORS_ORIGINS` set: a request with `Origin: http://evil.example`
+     must get no `Access-Control-Allow-Origin` header; one with an allowed default origin
+     must get it echoed back (not `*`).
    - Re-scan the code against the catalog's detection signals to confirm the findings are
      gone (list any that were intentionally left, with the reason).
    - Stop the server (whole process tree).

@@ -1,13 +1,15 @@
-from werkzeug.security import check_password_hash, generate_password_hash
+"""Usuário: cadastro, autenticação e serialização sem dados sensíveis."""
+import re
 
-from src.database.connection import transaction
-from src.errors import NotFoundError
+from src.models.errors import ConflictError, NotFoundError, ValidationError
+from src.services.password_service import hash_password, verify_password
 
-TIPO_PADRAO = "cliente"
-
-# Allow-list: the password hash never leaves this module.
+TIPO_CLIENTE = "cliente"
+TIPO_ADMIN = "admin"
 CAMPOS_PUBLICOS = ("id", "nome", "email", "tipo", "criado_em")
 CAMPOS_LOGIN = ("id", "nome", "email", "tipo")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_SELECT = "SELECT " + ", ".join(CAMPOS_PUBLICOS) + " FROM usuarios"
 
 
 def _to_dict(row, campos=CAMPOS_PUBLICOS):
@@ -15,31 +17,44 @@ def _to_dict(row, campos=CAMPOS_PUBLICOS):
 
 
 def listar(db):
-    return [_to_dict(row) for row in db.execute("SELECT * FROM usuarios")]
+    return [_to_dict(row) for row in db.execute(_SELECT + " ORDER BY id")]
 
 
 def buscar_por_id(db, usuario_id):
-    row = db.execute("SELECT * FROM usuarios WHERE id = ?", (usuario_id,)).fetchone()
-    if row is None:
+    row = db.execute(_SELECT + " WHERE id = ?", (usuario_id,)).fetchone()
+    return _to_dict(row) if row else None
+
+
+def obter(db, usuario_id):
+    usuario = buscar_por_id(db, usuario_id)
+    if usuario is None:
         raise NotFoundError("Usuário não encontrado")
-    return _to_dict(row)
+    return usuario
 
 
-def criar(db, nome, email, senha, tipo=TIPO_PADRAO):
-    with transaction(db):
-        cursor = db.execute(
-            "INSERT INTO usuarios (nome, email, senha, tipo) VALUES (?, ?, ?, ?)",
-            (nome, email, generate_password_hash(senha), tipo),
-        )
-    return cursor.lastrowid
+def criar(db, nome, email, senha):
+    """Cadastro público: o tipo é sempre `cliente`."""
+    if not all(isinstance(v, str) and v for v in (nome, email, senha)):
+        raise ValidationError("Nome, email e senha são obrigatórios")
+    if not _EMAIL_RE.match(email):
+        raise ValidationError("Email inválido")
+    if db.execute("SELECT 1 FROM usuarios WHERE email = ?", (email,)).fetchone():
+        raise ConflictError("Email já cadastrado")
+    cur = db.execute(
+        "INSERT INTO usuarios (nome, email, senha, tipo) VALUES (?, ?, ?, ?)",
+        (nome, email, hash_password(senha), TIPO_CLIENTE),
+    )
+    return cur.lastrowid
 
 
 def autenticar(db, email, senha):
-    for row in db.execute("SELECT * FROM usuarios WHERE email = ?", (email,)):
-        if check_password_hash(row["senha"], senha):
-            return _to_dict(row, CAMPOS_LOGIN)
-    return None
+    row = db.execute(
+        "SELECT id, nome, email, tipo, senha FROM usuarios WHERE email = ?", (email,)
+    ).fetchone()
+    if row is None or not verify_password(row["senha"], senha):
+        return None
+    return _to_dict(row, CAMPOS_LOGIN)
 
 
-def contar(db):
-    return db.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]
+def is_admin(usuario):
+    return usuario is not None and usuario["tipo"] == TIPO_ADMIN

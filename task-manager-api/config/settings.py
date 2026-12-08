@@ -1,28 +1,40 @@
-"""Application settings. The only module that reads environment variables."""
+import logging
 import os
 import secrets
 
 from dotenv import load_dotenv
 
-load_dotenv()
+logger = logging.getLogger(__name__)
+
+DEFAULT_CORS_ORIGINS = 'http://localhost:3000,http://127.0.0.1:3000'
+DEFAULT_TOKEN_MAX_AGE = 8 * 60 * 60
 
 
-def _env_bool(name, default):
-    return os.environ.get(name, str(default)).strip().lower() in ('1', 'true', 'yes')
+def _as_bool(value):
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on')
 
 
-class Settings:
-    # Secrets: no literal defaults. A random key is generated per boot in development.
-    SECRET_KEY = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
-    SECRET_KEY_GENERATED = 'SECRET_KEY' not in os.environ
+def _split_csv(value):
+    return [item.strip() for item in value.split(',') if item.strip()]
 
-    SQLALCHEMY_DATABASE_URI = os.environ.get('DATABASE_URL', 'sqlite:///tasks.db')
-    SQLALCHEMY_TRACK_MODIFICATIONS = False
 
-    DEBUG = _env_bool('FLASK_DEBUG', False)
-    HOST = os.environ.get('HOST', '127.0.0.1')
-    PORT = int(os.environ.get('PORT', '5000'))
-    CORS_ORIGINS = [o.strip() for o in os.environ.get('CORS_ORIGINS', '*').split(',') if o.strip()]
-    LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO').upper()
+def load_settings():
+    """The only place in the app that reads environment variables."""
+    load_dotenv()
 
-    TOKEN_MAX_AGE_SECONDS = int(os.environ.get('TOKEN_MAX_AGE_SECONDS', str(8 * 60 * 60)))
+    secret_key = os.environ.get('SECRET_KEY')
+    if not secret_key:
+        secret_key = secrets.token_hex(32)
+        logger.warning('SECRET_KEY not set: using a random key for this run (tokens reset on restart)')
+
+    return {
+        'SECRET_KEY': secret_key,
+        'SQLALCHEMY_DATABASE_URI': os.environ.get('DATABASE_URL', 'sqlite:///tasks.db'),
+        'SQLALCHEMY_TRACK_MODIFICATIONS': False,
+        'DEBUG': _as_bool(os.environ.get('FLASK_DEBUG', 'false')),
+        'HOST': os.environ.get('HOST', '127.0.0.1'),
+        'PORT': int(os.environ.get('PORT', '5000')),
+        'CORS_ORIGINS': _split_csv(os.environ.get('CORS_ORIGINS', DEFAULT_CORS_ORIGINS)),
+        'TOKEN_MAX_AGE': int(os.environ.get('TOKEN_MAX_AGE', str(DEFAULT_TOKEN_MAX_AGE))),
+        'LOG_LEVEL': os.environ.get('LOG_LEVEL', 'INFO').upper(),
+    }
